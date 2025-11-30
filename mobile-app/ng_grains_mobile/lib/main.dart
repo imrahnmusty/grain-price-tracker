@@ -77,9 +77,9 @@ class AuthWrapper extends StatefulWidget {
 }
 
 class _AuthWrapperState extends State<AuthWrapper> {
-  // ADD THESE VARIABLES - they were missing!
   User? _currentUser;
   Map<String, dynamic>? _userProfile;
+  bool _isLoadingProfile = false;
 
   @override
   void initState() {
@@ -88,45 +88,72 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 
   void _initializeAuth() {
+    // Initialize current user without setState since we are in initState
+    _currentUser = AuthService.currentUser;
+
+    // Load profile if user exists
+    if (_currentUser != null) {
+      // Use addPostFrameCallback to safely start async work that might call setState
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadUserProfile();
+      });
+    }
+
     // Listen to auth state changes
     AuthService.authStateChanges.listen((AuthState authState) {
       final user = authState.session?.user;
       
       if (mounted) {
-        setState(() {
-          _currentUser = user;
-        });
-        
-        if (user != null) {
-          _loadUserProfile();
+        // Only update if the user actually changed
+        if (_currentUser?.id != user?.id) {
+          setState(() {
+            _currentUser = user;
+            if (user == null) {
+              _userProfile = null;
+              _isLoadingProfile = false;
+            }
+          });
+
+          if (user != null) {
+            _loadUserProfile();
+          }
         }
       }
     });
-
-    // Check current auth state
-    _currentUser = AuthService.currentUser;
-    if (_currentUser != null) {
-      _loadUserProfile();
-    }
   }
 
   Future<void> _loadUserProfile() async {
+    if (_isLoadingProfile) return;
+
+    if (mounted) {
+      setState(() {
+        _isLoadingProfile = true;
+      });
+    }
+
     try {
       final profile = await AuthService.getProfile();
       if (mounted) {
         setState(() {
           _userProfile = profile;
+          _isLoadingProfile = false;
         });
       }
     } catch (e) {
       debugPrint('Error loading profile: $e');
+      if (mounted) {
+        setState(() {
+          _isLoadingProfile = false;
+          // Note: _userProfile remains null, will fallback to 'user' in build
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // Show loading while checking auth
-    if (_currentUser != null && _userProfile == null) {
+    // Show loading only if we are actively loading the profile
+    if (_currentUser != null && _isLoadingProfile) {
       return const Scaffold(
         body: Center(
           child: CircularProgressIndicator(),
@@ -139,7 +166,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       return const LoginScreen();
     }
 
-    // Route based on user type
+    // Logged in. If _userProfile is null (failed to load), we default to 'user'
+    // This prevents the app from hanging.
     final userType = _userProfile?['user_type'] ?? 'user';
     
     switch (userType) {
