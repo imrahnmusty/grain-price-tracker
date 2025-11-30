@@ -23,31 +23,40 @@ class AuthService {
 
       if (authResponse.user != null) {
         // Create profile with proper user type
-        await supabase.from('profiles').insert({
-          'id': authResponse.user!.id,
-          'email': email,
-          'full_name': fullName,
-          'user_type': userType,
-          'market_id': marketId,
-          'is_active': true,
-        });
+        // Wrap in try-catch to ensure we don't crash the whole sign up process if profile creation has a glitch
+        // The getProfile() method will handle missing profiles later by creating a default one
+        try {
+          await supabase.from('profiles').insert({
+            'id': authResponse.user!.id,
+            'email': email,
+            'full_name': fullName,
+            'user_type': userType,
+            'market_id': marketId,
+            'is_active': true,
+          });
 
-        debugPrint('User registered as: $userType');
+          debugPrint('User registered as: $userType');
 
-        // If validator, ensure they exist in validators table
-        if (userType == 'validator') {
-          try {
-            await supabase.from('validators').insert({
-              'name': fullName,
-              'email': email,
-              'market_id': marketId ?? 1,
-              'user_id': authResponse.user!.id,
-              'is_active': true,
-            });
-            debugPrint('Validator profile updated');
-          } catch (e) {
-            debugPrint('Error updating validator table: $e');
+          // If validator, ensure they exist in validators table
+          if (userType == 'validator') {
+            try {
+              await supabase.from('validators').insert({
+                'name': fullName,
+                'email': email,
+                'market_id': marketId ?? 1,
+                'user_id': authResponse.user!.id,
+                'is_active': true,
+              });
+              debugPrint('Validator profile updated');
+            } catch (e) {
+              debugPrint('Error updating validator table: $e');
+              // Non-critical error, validator can be fixed by admin later
+            }
           }
+        } catch (profileError) {
+          debugPrint('Error creating profile during signup: $profileError');
+          // We continue, as the Auth user is created.
+          // The app will try to self-heal on next profile fetch.
         }
       }
 
@@ -85,7 +94,7 @@ class AuthService {
           .from('profiles')
           .select()
           .eq('id', user.id)
-          .maybeSingle(); // Use maybeSingle instead of single
+          .maybeSingle();
 
       if (response == null) {
         debugPrint('No profile found for user: ${user.email}');
@@ -96,7 +105,10 @@ class AuthService {
       return response;
     } catch (e) {
       debugPrint('Error fetching profile: $e');
-      // Create default profile on error
+      // On error (e.g. network), we might want to try creating default
+      // ONLY IF the error indicates the row is missing, but maybeSingle handles that.
+      // If it's a network error, _createDefaultProfile will also likely fail.
+      // But we can try it anyway as a fallback.
       return await _createDefaultProfile(user);
     }
   }
@@ -117,6 +129,7 @@ class AuthService {
       return defaultProfile;
     } catch (e) {
       debugPrint('Error creating default profile: $e');
+      // Return null so the caller knows we failed
       return null;
     }
   }
